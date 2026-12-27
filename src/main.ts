@@ -1,5 +1,5 @@
-import { Plugin, TFile, normalizePath } from 'obsidian';
-import { parseImportDirectives, ParseResult } from './parser';
+import { FileSystemAdapter, Plugin, TFile, normalizePath } from 'obsidian';
+import { parseImportDirectives, expandHomePath, ParseResult } from './parser';
 import {
   renderCodeBlock,
   createErrorElement,
@@ -99,12 +99,9 @@ export default class CodeImportPlugin extends Plugin {
       const container = activeDocument.createElement('div');
       container.className = 'code-import-container';
 
-      // Resolve the file path
-      const resolvedPath = this.resolveFilePath(result.directive.filePath, sourcePath);
-
       // Try to read and render the file
       try {
-        const content = await this.readFile(resolvedPath);
+        const content = await this.readImportContent(result.directive.filePath, sourcePath);
 
         if (content === null) {
           container.appendChild(
@@ -189,15 +186,84 @@ export default class CodeImportPlugin extends Plugin {
   }
 
   /**
+   * Read file content from vault, falling back to the local filesystem on desktop
+   */
+  private async readImportContent(filePath: string, sourcePath: string): Promise<string | null> {
+    if (filePath.startsWith('/')) {
+      const external = this.readExternalFile(filePath, sourcePath);
+      if (external !== null) {
+        return external;
+      }
+      return await this.readFile(this.resolveFilePath(filePath, sourcePath));
+    }
+
+    if (/\$\{HOME\}|\$HOME(?=$|[\\/])/.test(filePath)) {
+      return this.readExternalFile(filePath, sourcePath);
+    }
+
+    const resolvedVaultPath = this.resolveFilePath(filePath, sourcePath);
+    const vaultContent = await this.readFile(resolvedVaultPath);
+    if (vaultContent !== null) {
+      return vaultContent;
+    }
+
+    return this.readExternalFile(filePath, sourcePath);
+  }
+
+  /**
    * Read file content from vault
    */
-  private async readFile(path: string): Promise<string | null> {
-    const file = this.app.vault.getAbstractFileByPath(path);
+  private async readFile(filePath: string): Promise<string | null> {
+    const file = this.app.vault.getAbstractFileByPath(filePath);
 
     if (!(file instanceof TFile)) {
       return null;
     }
 
     return await this.app.vault.cachedRead(file);
+  }
+
+  /**
+   * Read an external file on desktop, expanding $HOME / ${HOME} and relative paths
+   */
+  private readExternalFile(filePath: string, sourcePath: string): string | null {
+    const adapter = this.app.vault.adapter;
+    if (!(adapter instanceof FileSystemAdapter)) {
+      return null;
+    }
+
+    const nodeRequire = (window as unknown as { require?: (id: string) => unknown }).require;
+    if (typeof nodeRequire !== 'function') {
+      return null;
+    }
+
+    const fs = nodeRequire('fs') as {
+      existsSync: (target: string) => boolean;
+      statSync: (target: string) => { isFile: () => boolean };
+      readFileSync: (target: string, encoding: 'utf8') => string;
+    };
+    const os = nodeRequire('os') as { homedir: () => string };
+    const path = nodeRequire('path') as {
+      isAbsolute: (target: string) => boolean;
+      resolve: (...segments: string[]) => string;
+    };
+    const nodeProcess = (
+      window as unknown as { process?: { env?: Record<string, string | undefined> } }
+    ).process;
+
+    const homeDir = nodeProcess?.env?.HOME || os.homedir();
+    const expandedPath = expandHomePath(filePath, homeDir);
+    const sourceDir = sourcePath.includes('/')
+      ? sourcePath.substring(0, sourcePath.lastIndexOf('/'))
+      : '';
+    const diskPath = path.isAbsolute(expandedPath)
+      ? expandedPath
+      : path.resolve(adapter.getBasePath(), sourceDir, expandedPath);
+
+    if (!fs.existsSync(diskPath) || !fs.statSync(diskPath).isFile()) {
+      return null;
+    }
+
+    return fs.readFileSync(diskPath, 'utf8');
   }
 }

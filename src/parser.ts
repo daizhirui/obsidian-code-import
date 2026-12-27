@@ -113,6 +113,21 @@ export function extractLines(content: string, lineBegin?: number, lineEnd?: numb
   return lines.slice(start, end).join('\n');
 }
 
+// Regex to match $HOME or ${HOME} as a path segment
+const HOME_VAR_REGEX = /\$\{HOME\}|\$HOME(?=$|[\\/])/g;
+
+/**
+ * Expand $HOME and ${HOME} in a file path when homeDir is provided
+ */
+export function expandHomePath(filePath: string, homeDir?: string): string {
+  if (!homeDir) {
+    return filePath;
+  }
+
+  const normalizedHome = homeDir.length > 1 ? homeDir.replace(/[\\/]+$/, '') : homeDir;
+  return filePath.replace(HOME_VAR_REGEX, normalizedHome);
+}
+
 /**
  * Get file extension from path
  */

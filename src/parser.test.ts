@@ -1,6 +1,7 @@
 import {
   parseImportDirectives,
   extractLines,
+  expandHomePath,
   getFileExtension,
   extensionToLanguage,
 } from './parser';
@@ -111,6 +112,33 @@ line 4`;
   test('returns empty string when start >= end', () => {
     const result = extractLines(content, 5, 3);
     expect(result).toBe('');
+  });
+});
+
+describe('expandHomePath', () => {
+  test('expands $HOME prefix', () => {
+    expect(expandHomePath('$HOME/repo/client.py', '/Users/alice')).toBe('/Users/alice/repo/client.py');
+  });
+
+  test('expands ${HOME} prefix', () => {
+    expect(expandHomePath('${HOME}/repo/client.py', '/Users/alice')).toBe('/Users/alice/repo/client.py');
+  });
+
+  test('expands bare $HOME', () => {
+    expect(expandHomePath('$HOME', '/Users/alice')).toBe('/Users/alice');
+  });
+
+  test('trims trailing slash on homeDir', () => {
+    expect(expandHomePath('$HOME/repo/client.py', '/Users/alice/')).toBe('/Users/alice/repo/client.py');
+  });
+
+  test('does not expand variables with $HOME as a prefix', () => {
+    expect(expandHomePath('$HOMEWORK/file.py', '/Users/alice')).toBe('$HOMEWORK/file.py');
+  });
+
+  test('returns path unchanged when homeDir is missing', () => {
+    expect(expandHomePath('$HOME/repo/client.py')).toBe('$HOME/repo/client.py');
+    expect(expandHomePath('$HOME/repo/client.py', '')).toBe('$HOME/repo/client.py');
   });
 });
 
